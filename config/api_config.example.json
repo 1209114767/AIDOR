@@ -1,0 +1,5 @@
+{
+  "api_endpoint": "http://127.0.0.1:11434/api/chat",
+  "model": "your-vision-model",
+  "bearer_token": ""
+}

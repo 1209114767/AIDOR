@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIDOR — AI 图像标注</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body class="theme-light">
+  <div class="bg" aria-hidden="true"></div>
+
+  <header class="header">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg>
+      </div>
+      <div>
+        <h1>AIDOR</h1>
+        <p>AI 图像标注工作台</p>
+      </div>
+    </div>
+    <nav class="header-tabs tabs">
+      <button class="tab" data-tab="produce">数据制作</button>
+      <button class="tab active" data-tab="annot">数据标注</button>
+      <button class="tab" data-tab="train">模型训练</button>
+      <button class="tab" data-tab="test">模型测试</button>
+      <button class="tab" data-tab="auto">自动化</button>
+    </nav>
+    <div class="header-actions">
+      <span id="taskStreamBadge" class="badge badge-muted hidden" role="status" aria-live="polite">任务流已断开</span>
+      <span id="taskRunningBadge" class="badge badge-muted hidden">0 个任务运行中</span>
+      <span id="toast" class="toast toast-success hidden" role="status" aria-live="polite"></span>
+      <span id="ollamaStatus" class="badge badge-muted">检测连接中…</span>
+    </div>
+  </header>
+
+  <main class="main-wrap app-shell">
+    <aside class="task-sidebar card" id="taskSidebar" aria-label="任务列表">
+      <div class="task-sidebar-head">
+        <div>
+          <h2 id="taskSidebarTitle">任务</h2>
+          <p id="taskSidebarSubtitle" class="task-sidebar-sub">当前模块任务</p>
+        </div>
+        <span id="taskSidebarCount" class="pill muted-pill">0</span>
+      </div>
+      <div class="task-sidebar-toolbar">
+        <button type="button" id="btnTaskAdd" class="btn btn-primary btn-sm" title="新建任务" aria-label="新建任务">＋ 新建</button>
+        <button type="button" id="btnTaskDuplicate" class="btn btn-secondary btn-sm" title="复制选中任务" aria-label="复制选中任务">复制</button>
+        <button type="button" id="btnTaskDelete" class="btn btn-secondary btn-sm" title="删除选中任务" aria-label="删除选中任务">删除</button>
+        <button type="button" id="btnTaskStopAll" class="btn btn-secondary btn-xs" title="停止全部" aria-label="停止当前模块全部任务">全停</button>
+      </div>
+      <div class="task-sidebar-filter">
+        <input id="taskSidebarSearch" type="search" placeholder="搜索任务…" spellcheck="false" aria-label="搜索任务" />
+        <select id="taskSidebarStatusFilter" aria-label="按状态筛选">
+          <option value="">全部</option>
+          <option value="draft">草稿</option>
+          <option value="running">运行中</option>
+          <option value="pending">等待中</option>
+          <option value="completed">已完成</option>
+          <option value="failed">失败</option>
+          <option value="stopped">已停止</option>
+        </select>
+      </div>
+      <ul id="taskSidebarList" class="task-sidebar-list"></ul>
+      <p id="taskSidebarEmpty" class="task-sidebar-empty">暂无任务<br /><span class="sub">点击「＋ 新建」创建任务后，在右侧查看与操作数据</span></p>
+    </aside>
+
+    <div class="app-panels">
+    <!-- ===== 数据制作 Tab ===== -->
+    <section id="tab-produce" class="panel panel-gated">
+      <div class="workbench">
+        <div class="tab-workspace-gate" aria-live="polite">
+          <p>请从左侧选择任务，或点击「＋ 新建」</p>
+          <p class="sub">未选择任务时不展示数据</p>
+        </div>
+        <div class="workspace workspace-data">
+          <div class="workflow-bar card produce-toolbar">
+            <div class="workflow-row">
+              <div class="workflow-left">
+                <ol class="workflow-steps produce-steps">
+                  <li class="step active" data-step="1">① 选数据源</li>
+                  <li class="step" data-step="2">② 切帧 / 导入</li>
+                  <li class="step" data-step="3">③ 预览</li>
+                </ol>
+              </div>
+              <div class="workflow-actions">
+                <button id="btnOpenProduceConfig" type="button" class="btn btn-secondary btn-sm btn-config">配置</button>
+                <button id="btnVideoExtractStop" type="button" class="btn btn-danger btn-sm hidden">停止切帧</button>
+                <button id="btnGoAnnot" type="button" class="btn btn-secondary btn-sm hidden">去数据标注</button>
+              </div>
+            </div>
+
+            <div id="videoExtractProgress" class="detect-status-bar hidden" aria-live="polite">
+              <div class="detect-progress-wrap">
+                <div class="detect-progress-bar"></div>
+              </div>
+              <p id="videoExtractStatus" class="detect-status-text">正在切帧，请稍候…</p>
+            </div>
+            </div>
+
+          <div class="workspace-main produce-workspace-main">
+            <!-- 左侧：数据源 -->
+            <div class="card panel-list panel-produce-source">
+              <div class="card-head compact">
+                <h2>数据源</h2>
+                <span class="pill pill-warn"><span id="produceSourceCount">0</span></span>
+              </div>
+
+              <details class="produce-panel-config produce-input-config" open>
+                <summary>输入配置</summary>
+                <div class="produce-panel-config-body">
+                  <label>视频来源</label>
+                  <select id="videoSourceMode">
+                    <option value="file" selected>单个视频文件</option>
+                    <option value="folder">本地文件夹</option>
+                    <option value="server">服务器目录</option>
+                  </select>
+
+                  <div id="videoFileWrap">
+                    <input id="videoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+                  </div>
+                  <div id="videoFolderWrap" class="hidden">
+                    <input id="videoFolder" type="file" webkitdirectory directory multiple class="file-input" />
+                    <p id="videoFolderSummary" class="list-hint">选择文件夹后将自动识别其中的视频文件</p>
+                  </div>
+                  <div id="videoServerDirWrap" class="hidden">
+                    <input id="videoServerDir" type="text" placeholder="输入目录下的路径，如 videos/camera01" />
+                    <label class="checkbox-inline mt-xs">
+                      <input id="videoServerRecursive" type="checkbox" checked /> 包含子文件夹
+                    </label>
+                  </div>
+
+                  <div class="btn-row mt-sm">
+                    <button id="btnVideoExtract" type="button" class="btn btn-primary btn-sm">开始切帧</button>
+                    <button id="btnProduceImportImages" type="button" class="btn btn-secondary btn-sm">导入图片</button>
+                    <button id="btnProduceImportZip" type="button" class="btn btn-secondary btn-sm">导入 Zip</button>
+                  </div>
+                  <p id="produceSourceScanError" class="list-hint produce-error-hint hidden"></p>
+                  <input id="produceImportImages" type="file" multiple accept="image/*" class="file-input hidden" />
+                  <input id="produceImportZip" type="file" accept=".zip,application/zip" class="file-input hidden" />
+                </div>
+              </details>
+
+              <div class="search-row">
+                <input id="produceSourceSearch" type="search" placeholder="搜索数据源…" />
+                <button id="btnProduceRefreshSources" type="button" class="btn btn-secondary btn-sm">↻</button>
+              </div>
+              <p class="list-hint">待切帧视频、待导入图片</p>
+              <ul id="produceSourceList" class="image-list"></ul>
+            </div>
+
+            <!-- 中间：大图预览 -->
+            <div class="card panel-preview produce-preview produce-preview-viewer">
+              <div class="card-head compact">
+                <h2 id="producePreviewLabel">未选择批次</h2>
+                <div class="preview-badges">
+                  <span id="producePreviewCount" class="pill muted-pill">0 张</span>
+                </div>
+              </div>
+              <div class="produce-preview-toolbar">
+                <button type="button" id="btnProducePrevImage" class="btn btn-secondary btn-sm" aria-label="上一张">‹</button>
+                <span id="producePreviewNavHint" class="produce-preview-nav-hint"></span>
+                <button type="button" id="btnProduceNextImage" class="btn btn-secondary btn-sm" aria-label="下一张">›</button>
+              </div>
+
+              <div id="producePreviewStage" class="preview-stage produce-preview-stage">
+                <img id="producePreviewLarge" class="produce-preview-large" alt="预览" />
+                <div id="videoPreviewWrap" class="video-preview-wrap hidden">
+                  <video id="videoPreview" class="video-preview" controls muted playsinline></video>
+                </div>
+                <div id="producePreviewEmpty" class="preview-empty">
+                  <span>从左侧切帧 / 导入，或右侧选批次预览</span>
+                  <span class="sub">切帧完成后缩略图会实时出现在右侧列表</span>
+                </div>
+                <div id="videoExtractOverlay" class="detect-overlay hidden" aria-hidden="true">
+                  <div class="detect-overlay-inner">
+                    <div class="detect-spinner"></div>
+                    <p id="videoExtractOverlayTitle" class="detect-overlay-title">正在切帧</p>
+                    <p id="videoExtractOverlaySub" class="detect-overlay-sub">视频处理中，请耐心等待…</p>
+                    <div class="detect-progress-wrap video-extract-overlay-progress">
+                      <div class="detect-progress-bar"></div>
+                    </div>
+                    <p id="videoExtractOverlayHint" class="video-extract-overlay-hint">大文件或批量视频可能需要数分钟</p>
+                  </div>
+                </div>
+              </div>
+              <pre id="producePreviewMeta" class="preview-meta"></pre>
+            </div>
+
+            <!-- 右侧：输出（配置 + 批次 + 预览列表） -->
+            <div class="card panel-list panel-produce-done">
+              <div class="card-head compact">
+                <h2>数据输出</h2>
+                <span class="pill pill-ok"><span id="produceProcessedCount">0</span></span>
+              </div>
+
+              <details class="produce-panel-config produce-output-config" open>
+                <summary>输出配置</summary>
+                <div class="produce-panel-config-body">
+                  <label>输出批次目录（输入目录下）</label>
+                  <input id="produceSubdir" type="text" class="path-input" placeholder="如 video_frames/demo_20260101" spellcheck="false" />
+                  <p class="list-hint path-resolved-hint">完整路径：<code id="produceBatchFullPath">—</code></p>
+
+                  <label>切帧方式</label>
+                  <select id="videoMode">
+                    <option value="interval" selected>按帧间隔</option>
+                    <option value="seconds">按时间间隔</option>
+                  </select>
+
+                  <div class="produce-settings-grid">
+                    <div id="videoIntervalWrap">
+                      <label>帧间隔 N</label>
+                      <input id="videoInterval" type="number" min="1" value="30" />
+                    </div>
+                    <div id="videoSecondsWrap" class="hidden">
+                      <label>时间间隔（秒）</label>
+                      <input id="videoSeconds" type="number" min="0.1" step="0.1" value="1" />
+                    </div>
+                    <div>
+                      <label>最多导出（0=不限）</label>
+                      <input id="videoMaxFrames" type="number" min="0" value="0" />
+                    </div>
+                    <div>
+                      <label>文件名前缀</label>
+                      <input id="videoPrefix" type="text" value="frame" />
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <div class="search-row">
+                <input id="produceProcessedSearch" type="search" placeholder="搜索已处理…" />
+                <button id="btnProduceRefreshBatches" type="button" class="btn btn-secondary btn-sm">↻</button>
+              </div>
+              <div class="export-row">
+                <button id="btnProduceExport" type="button" class="btn btn-secondary btn-sm">导出 Zip</button>
+                <button id="btnProduceExportCurrent" type="button" class="btn btn-secondary btn-sm">当前</button>
+                <button id="btnProduceClearBatch" type="button" class="btn btn-danger btn-sm">清空当前</button>
+                <button id="btnProduceClearAll" type="button" class="btn btn-danger btn-sm">清空全部</button>
+              </div>
+              <p class="list-hint">切帧 / 导入完成的批次 · 点击预览 · 清空将永久删除图片</p>
+              <ul id="produceProcessedList" class="image-list image-list-completed produce-processed-list"></ul>
+
+              <div class="produce-output-list">
+                <p class="list-hint">输出预览列表 · 点击缩略图在中间查看</p>
+                <div id="producePreviewGrid" class="produce-preview-grid"></div>
+                <div id="producePreviewPager" class="produce-preview-pager hidden">
+                  <button type="button" id="btnProducePrevPage" class="btn btn-secondary btn-xs">上一页</button>
+                  <span id="producePreviewPagerText">1 / 1</span>
+                  <button type="button" id="btnProduceNextPage" class="btn btn-secondary btn-xs">下一页</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 标注 Tab ===== -->
+    <section id="tab-annot" class="panel active panel-gated">
+      <div class="workbench">
+        <div class="tab-workspace-gate" aria-live="polite">
+          <p>请从左侧选择任务，或点击「＋ 新建」</p>
+          <p class="sub">未选择任务时不展示数据</p>
+        </div>
+        <!-- 主工作区 -->
+        <div class="workspace workspace-data">
+          <!-- 工作流步骤 + 主操作 -->
+          <div class="workflow-bar card">
+            <div class="workflow-row">
+              <div class="workflow-left">
+                <button id="btnOpenAnnotConfig" type="button" class="btn btn-secondary btn-sm btn-config">配置</button>
+                <ol class="workflow-steps" id="workflowSteps">
+                <li class="step active" data-step="1">① 选图</li>
+                <li class="step" data-step="2">② AI 检测</li>
+                <li class="step" data-step="3">③ 修框</li>
+                <li class="step" data-step="4">④ 保存</li>
+                </ol>
+              </div>
+              <div class="workflow-actions">
+                <button id="btnPrevImage" class="btn btn-secondary btn-sm">‹</button>
+                <button id="btnNextImage" class="btn btn-secondary btn-sm">›</button>
+                <button id="btnDetectOne" class="btn btn-secondary">AI 检测当前图</button>
+                <button id="btnEditorSave" class="btn btn-primary">保存标注</button>
+              </div>
+            </div>
+            <div id="detectStatusBar" class="detect-status-bar hidden" aria-live="polite">
+              <div class="detect-progress-wrap">
+                <div id="detectProgressBar" class="detect-progress-bar"></div>
+              </div>
+              <p id="detectStatusText" class="detect-status-text">AI 检测中，请稍候…</p>
+            </div>
+            <div class="editor-tweak-bar workflow-tweak">
+              <div class="tweak-block">
+                <div class="tweak-block-head">
+                  <span class="editor-tweak-title">全局</span>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btnTweakReset">重置</button>
+                </div>
+                <div class="dpad-unit">
+                  <span class="dpad-unit-label">位移</span>
+                  <div class="dpad">
+                    <button type="button" class="dpad-btn dpad-up" id="tweakYDec">▲</button>
+                    <button type="button" class="dpad-btn dpad-left" id="tweakXDec">◀</button>
+                    <div class="dpad-core">
+                      <label class="dpad-field">X<input id="xOffset" type="number" class="editor-tweak-input" value="0" /></label>
+                      <label class="dpad-field">Y<input id="yOffset" type="number" class="editor-tweak-input" value="0" /></label>
+                    </div>
+                    <button type="button" class="dpad-btn dpad-right" id="tweakXInc">▶</button>
+                    <button type="button" class="dpad-btn dpad-down" id="tweakYInc">▼</button>
+                  </div>
+                </div>
+                <div class="dpad-unit">
+                  <span class="dpad-unit-label">缩放</span>
+                  <div class="dpad">
+                    <button type="button" class="dpad-btn dpad-up" id="tweakScaleYDec">▲</button>
+                    <button type="button" class="dpad-btn dpad-left" id="tweakScaleXDec">◀</button>
+                    <div class="dpad-core">
+                      <label class="dpad-field">宽<input id="boxScaleX" type="number" step="0.05" class="editor-tweak-input" value="1" /></label>
+                      <label class="dpad-field">高<input id="boxScaleY" type="number" step="0.05" class="editor-tweak-input" value="1" /></label>
+                    </div>
+                    <button type="button" class="dpad-btn dpad-right" id="tweakScaleXInc">▶</button>
+                    <button type="button" class="dpad-btn dpad-down" id="tweakScaleYInc">▼</button>
+                  </div>
+                </div>
+              </div>
+              <div class="tweak-divider" aria-hidden="true"></div>
+              <div class="tweak-block tweak-block-local">
+                <div class="tweak-block-head">
+                  <span class="editor-tweak-title">当前图</span>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btnLocalTweakReset">重置</button>
+                </div>
+                <div class="dpad-unit">
+                  <span class="dpad-unit-label">位移</span>
+                  <div class="dpad">
+                    <button type="button" class="dpad-btn dpad-up" id="localTweakYDec">▲</button>
+                    <button type="button" class="dpad-btn dpad-left" id="localTweakXDec">◀</button>
+                    <div class="dpad-core">
+                      <label class="dpad-field">X<input id="localXOffset" type="number" class="editor-tweak-input" value="0" /></label>
+                      <label class="dpad-field">Y<input id="localYOffset" type="number" class="editor-tweak-input" value="0" /></label>
+                    </div>
+                    <button type="button" class="dpad-btn dpad-right" id="localTweakXInc">▶</button>
+                    <button type="button" class="dpad-btn dpad-down" id="localTweakYInc">▼</button>
+                  </div>
+                </div>
+                <div class="dpad-unit">
+                  <span class="dpad-unit-label">缩放</span>
+                  <div class="dpad">
+                    <button type="button" class="dpad-btn dpad-up" id="localTweakScaleYDec">▲</button>
+                    <button type="button" class="dpad-btn dpad-left" id="localTweakScaleXDec">◀</button>
+                    <div class="dpad-core">
+                      <label class="dpad-field">宽<input id="localBoxScaleX" type="number" step="0.05" class="editor-tweak-input" value="1" /></label>
+                      <label class="dpad-field">高<input id="localBoxScaleY" type="number" step="0.05" class="editor-tweak-input" value="1" /></label>
+                    </div>
+                    <button type="button" class="dpad-btn dpad-right" id="localTweakScaleXInc">▶</button>
+                    <button type="button" class="dpad-btn dpad-down" id="localTweakScaleYInc">▼</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="workspace-main">
+            <!-- 左侧：待自动标注 -->
+            <div class="card panel-list panel-pending" id="panelPending">
+              <div class="card-head compact">
+                <h2>待标注</h2>
+                <span class="pill pill-warn"><span id="pendingCount">0</span></span>
+              </div>
+              <div class="pending-batch">
+                <button id="btnStart" class="btn btn-primary btn-sm btn-block">批量 AI 标注</button>
+                <div class="pending-batch-controls">
+                  <button id="btnPause" class="btn btn-secondary btn-sm" disabled>暂停</button>
+                  <button id="btnResume" class="btn btn-secondary btn-sm" disabled>继续</button>
+                  <button id="btnStop" class="btn btn-danger btn-sm" disabled>停止</button>
+                </div>
+                <div class="progress-wrap progress-compact"><div id="progressBar" class="progress-bar"></div></div>
+                <p id="progressText" class="progress-text progress-compact">就绪 · 仅处理待标注列表</p>
+                <div class="stat-row stat-row-compact">
+                  <div class="stat"><span class="stat-val" id="statDone">0</span><span class="stat-key">已处理</span></div>
+                  <div class="stat ok"><span class="stat-val" id="statSuccess">0</span><span class="stat-key">成功</span></div>
+                  <div class="stat warn"><span class="stat-val" id="statSkipped">0</span><span class="stat-key">跳过</span></div>
+                </div>
+              </div>
+              <div class="search-row">
+                <input id="pendingSearch" type="search" placeholder="搜索待标注…" />
+                <select id="pendingBatchFilter" class="batch-filter-select" title="按批次前缀筛选">
+                  <option value="">全部批次</option>
+                </select>
+                <button id="btnJumpCurrent" type="button" class="btn btn-secondary btn-sm hidden" title="滚动到批量标注当前项">定位</button>
+                <button id="btnRefreshImages" class="btn btn-secondary btn-sm">↻</button>
+                <button id="btnClearPending" class="btn btn-danger btn-sm">清空</button>
+              </div>
+              <p class="list-hint">批量完成后自动移入右侧 · 清空将永久删除原图</p>
+              <div id="pendingListHost" class="image-list-virtual-host">
+                <ul id="pendingList" class="image-list"></ul>
+              </div>
+              <details class="log-details log-details-inline">
+                <summary>批量日志</summary>
+                <pre id="logBox" class="log-box log-box-inline"></pre>
+              </details>
+            </div>
+
+            <!-- 中间：修框编辑器 -->
+            <div class="card panel-preview">
+              <div class="card-head compact">
+                <h2 id="previewLabel">未选择图片</h2>
+                <div class="preview-badges">
+                  <span id="reviewModeBadge" class="pill muted-pill hidden">审查模式</span>
+                  <span id="editorBoxCount" class="pill muted-pill">0 个框</span>
+                </div>
+              </div>
+              <div class="editor-toolbar">
+                <div class="editor-tools">
+                  <button id="btnEditorAdd" class="btn btn-secondary btn-sm">＋ 添加框</button>
+                  <button id="btnEditorDel" class="btn btn-secondary btn-sm">删除</button>
+                  <label class="editor-label-field">类别
+                    <input id="editorLabel" type="text" class="editor-label-input" placeholder="object" />
+                  </label>
+                </div>
+                <span id="editorHint" class="editor-hint">拖拽移动 · 角点缩放 · Del 删除</span>
+              </div>
+              <div id="previewStage" class="preview-stage">
+                <canvas id="editorCanvas"></canvas>
+                <div id="detectOverlay" class="detect-overlay hidden" aria-hidden="true">
+                  <div class="detect-overlay-inner">
+                    <div class="detect-spinner" aria-hidden="true"></div>
+                    <p id="detectOverlayTitle" class="detect-overlay-title">AI 检测中</p>
+                    <p id="detectOverlaySub" class="detect-overlay-sub">视觉模型分析中，请耐心等待…</p>
+                  </div>
+                </div>
+                <div id="previewEmpty" class="preview-empty">
+                  <span>从左侧选待标注图，或右侧选已标注图审查</span>
+                  <span class="sub">左：AI 自动标注 · 右：审查与调整框</span>
+                </div>
+              </div>
+              <pre id="previewMeta" class="preview-meta"></pre>
+            </div>
+
+            <!-- 右侧：已标注完成 -->
+            <div class="card panel-list panel-completed">
+              <div class="card-head compact">
+                <h2>已标注</h2>
+                <span class="pill pill-ok"><span id="completedCount">0</span></span>
+              </div>
+              <div class="search-row">
+                <input id="completedSearch" type="search" placeholder="搜索已标注…" />
+                <button id="btnClearCompleted" class="btn btn-danger btn-sm">清空</button>
+              </div>
+              <div class="export-row">
+                <select id="exportFormat" class="export-select">
+                  <option value="yolo" selected>YOLO 数据集</option>
+                  <option value="json">JSON 标注</option>
+                  <option value="annotated">标注图</option>
+                  <option value="voc">VOC</option>
+                  <option value="all">全部格式</option>
+                </select>
+                <button id="btnExportCompleted" class="btn btn-secondary btn-sm">导出</button>
+                <button id="btnExportCurrent" class="btn btn-secondary btn-sm">当前</button>
+              </div>
+              <p class="list-hint">点击审查修框 · 导出打包下载 · 清空仅删标注</p>
+              <div id="completedListHost" class="image-list-virtual-host">
+                <ul id="completedList" class="image-list image-list-completed"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 训练 Tab ===== -->
+    <section id="tab-train" class="panel panel-gated">
+      <div class="workbench train-workbench">
+        <div class="tab-workspace-gate" aria-live="polite">
+          <p>请从左侧选择任务，或点击「＋ 新建」</p>
+          <p class="sub">未选择任务时不展示数据</p>
+        </div>
+        <div class="workspace workspace-data">
+          <div class="workflow-bar card train-toolbar">
+            <div class="workflow-row">
+              <div class="workflow-left">
+                <ol id="trainSteps" class="workflow-steps train-steps">
+                  <li class="step" data-step="1">① 连接服务器</li>
+                  <li class="step" data-step="2">② 选择 Dataset</li>
+                  <li class="step" data-step="3">③ 训练 Job</li>
+                </ol>
+                <p class="train-lead">标注导出 YOLO 后，在此导入并启动远端训练</p>
+              </div>
+              <div class="workflow-actions">
+                <span id="trainConnBadge" class="pill muted-pill">未连接</span>
+                <button id="btnStopJob" type="button" class="btn btn-danger btn-sm hidden">停止训练</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="train-simple-layout">
+            <div class="card train-quick-card">
+              <div class="card-head compact">
+                <h2>快速训练</h2>
+                <span id="trainJobStatusPill" class="pill pill-warn">未启动</span>
+              </div>
+
+              <ol class="train-quick-steps">
+                <li>在「数据标注」页完成标注并导出 YOLO</li>
+                <li>选择远端 Dataset（没有则自动创建）</li>
+                <li>点击下方按钮开始训练</li>
+              </ol>
+
+              <div class="train-quick-row">
+                <div class="train-quick-field train-quick-field-grow">
+                  <label>训练 Dataset</label>
+                  <div class="train-quick-inline">
+                    <select id="datasetSelect"></select>
+                    <button id="btnRefreshDs" type="button" class="btn btn-secondary btn-sm">刷新</button>
+                  </div>
+                </div>
+                <div class="train-quick-field">
+                  <label>Epochs</label>
+                  <input id="jobEpochs" type="number" value="5" min="1" />
+                </div>
+                <div class="train-quick-field">
+                  <label>Batch</label>
+                  <input id="jobBatch" type="number" value="8" min="1" />
+                </div>
+                <div class="train-quick-field">
+                  <label>ImgSz</label>
+                  <input id="jobImgsz" type="number" value="640" min="32" step="32" />
+                </div>
+              </div>
+
+              <div class="train-quick-actions">
+                <button id="btnTrainQuickStart" type="button" class="btn btn-primary btn-lg">导入 YOLO 并开始训练</button>
+                <button id="btnStartJob" type="button" class="btn btn-secondary btn-sm">仅开始训练</button>
+              </div>
+              <p id="trainJobStatus" class="list-hint train-job-status">就绪 · 首次使用请先在下方填写训练服务器地址</p>
+            </div>
+
+            <div class="card train-log-panel">
+              <div class="card-head compact">
+                <h2>训练日志</h2>
+                <button id="btnClearTrainLog" type="button" class="btn btn-secondary btn-sm">清空</button>
+              </div>
+              <pre id="trainLog" class="log-box log-box-tall"></pre>
+            </div>
+
+            <details class="train-advanced card">
+              <summary>连接与高级设置</summary>
+              <div class="train-advanced-body">
+                <div class="train-advanced-grid">
+                  <div>
+                    <label>服务器</label>
+                    <input id="trainServer" type="text" class="path-input" placeholder="http://127.0.0.1:8000" spellcheck="false" />
+                  </div>
+                  <div>
+                    <label>X-API-Key</label>
+                    <input id="trainToken" type="password" />
+                  </div>
+                </div>
+                <div class="btn-row mt-sm">
+                  <button id="btnTrainConnect" type="button" class="btn btn-secondary btn-sm">连接并刷新</button>
+                  <button id="btnTrainPing" type="button" class="btn btn-secondary btn-sm hidden" aria-hidden="true">检查 API</button>
+                  <button id="btnTrainVerify" type="button" class="btn btn-secondary btn-sm hidden" aria-hidden="true">验证 Key</button>
+                  <button id="btnImportYolo" type="button" class="btn btn-secondary btn-sm">仅导入 YOLO</button>
+                  <button id="btnCreateJob" type="button" class="btn btn-secondary btn-sm hidden" aria-hidden="true">创建 Job</button>
+                  <button id="btnDeleteJob" type="button" class="btn btn-danger btn-sm">删除当前 Job</button>
+                </div>
+
+                <details class="train-panel-config mt-sm">
+                  <summary>Dataset 管理</summary>
+                  <div class="train-panel-config-body">
+                    <div class="grid-mini">
+                      <div><label>新建名称</label><input id="newDsName" value="example" /></div>
+                      <div><label>类别 names</label><input id="newDsNames" placeholder="留空=当前类别" /></div>
+                    </div>
+                    <button id="btnCreateDs" type="button" class="btn btn-secondary btn-sm btn-block mt-sm">创建 Dataset</button>
+                    <label class="mt-sm">从制作批次去标注</label>
+                    <select id="produceBatchForTrain"></select>
+                    <button id="btnGoAnnotFromTrain" type="button" class="btn btn-secondary btn-sm btn-block mt-xs">去标注此批次</button>
+                  </div>
+                </details>
+
+                <details class="train-panel-config mt-sm">
+                  <summary>远端路径（一般无需修改）</summary>
+                  <div class="train-panel-config-body">
+                    <label>模型路径</label>
+                    <input id="jobModel" type="text" class="path-input" spellcheck="false" />
+                    <label>输出目录</label>
+                    <input id="jobOut" type="text" class="path-input" spellcheck="false" />
+                    <label>Job ID（自动填入）</label>
+                    <input id="jobId" type="text" readonly class="path-input" placeholder="训练开始后自动填入" />
+                  </div>
+                </details>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 模型测试 Tab ===== -->
+    <section id="tab-test" class="panel panel-gated">
+      <div class="workbench test-workbench">
+        <div class="tab-workspace-gate" aria-live="polite">
+          <p>请从左侧选择任务，或点击「＋ 新建」</p>
+          <p class="sub">未选择任务时不展示数据</p>
+        </div>
+        <div class="workspace workspace-data">
+          <div class="workflow-bar card test-toolbar">
+            <div class="workflow-row">
+              <div class="workflow-left">
+                <p class="train-lead">调用远端 YOLO 权重对图片或视频跑推理，查看检测框验证模型效果</p>
+              </div>
+              <div class="workflow-actions">
+                <span id="inferStatusPill" class="pill muted-pill">就绪</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="test-layout">
+            <div class="card test-config-card">
+              <div class="card-head compact">
+                <h2>测试配置</h2>
+              </div>
+
+              <label>模型路径（远端 .pt）</label>
+              <input id="inferModel" type="text" class="path-input" spellcheck="false" placeholder="/path/to/best.pt" />
+
+              <div class="test-params-row">
+                <div>
+                  <label>置信度 conf</label>
+                  <input id="inferConf" type="number" min="0.01" max="1" step="0.05" value="0.25" />
+                </div>
+                <div>
+                  <label>输入尺寸 imgsz</label>
+                  <input id="inferImgsz" type="number" min="32" step="32" value="640" />
+                </div>
+              </div>
+
+              <label class="mt-sm">测试类型</label>
+              <div class="test-mode-tabs">
+                <button type="button" class="btn btn-secondary btn-sm test-mode-btn active" data-infer-mode="image">图片</button>
+                <button type="button" class="btn btn-secondary btn-sm test-mode-btn" data-infer-mode="video">视频</button>
+              </div>
+
+              <div id="inferImageWrap" class="test-source-wrap">
+                <label>选择图片</label>
+                <input id="inferImageFile" type="file" accept="image/*" class="file-input" />
+              </div>
+              <div id="inferVideoWrap" class="test-source-wrap hidden">
+                <label>选择视频</label>
+                <input id="inferVideoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+                <div class="test-params-row mt-sm">
+                  <div>
+                    <label>帧间隔</label>
+                    <input id="inferVideoInterval" type="number" min="1" value="30" />
+                  </div>
+                  <div>
+                    <label>最多帧数</label>
+                    <input id="inferVideoMaxFrames" type="number" min="1" max="120" value="20" />
+                  </div>
+                </div>
+              </div>
+
+              <button id="btnRunInferTest" type="button" class="btn btn-primary btn-lg btn-block mt-sm">开始测试</button>
+              <p id="inferTestStatus" class="list-hint train-job-status">使用与「模型训练」相同的服务器与 API Key（在训练页高级设置中配置）</p>
+            </div>
+
+            <div class="card test-preview-card">
+              <div class="card-head compact">
+                <h2>检测预览</h2>
+                <div class="test-preview-nav hidden" id="inferVideoNav">
+                  <button id="btnInferPrevFrame" type="button" class="btn btn-secondary btn-sm">‹</button>
+                  <span id="inferPreviewMeta" class="pill muted-pill">—</span>
+                  <button id="btnInferNextFrame" type="button" class="btn btn-secondary btn-sm">›</button>
+                </div>
+              </div>
+              <div id="inferPreviewStage" class="test-preview-stage">
+                <p id="inferPreviewEmpty" class="test-preview-empty">上传文件并点击「开始测试」查看带框结果</p>
+                <img id="inferPreviewImage" class="test-preview-image hidden" alt="推理预览" />
+                <div id="inferTestOverlay" class="infer-test-overlay hidden" aria-hidden="true">
+                  <div class="spinner" aria-hidden="true"></div>
+                  <p id="inferTestOverlayText">推理中…</p>
+                </div>
+              </div>
+              <p id="inferSummary" class="list-hint"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 自动化 Tab ===== -->
+    <section id="tab-auto" class="panel panel-gated">
+      <div class="workbench auto-workbench">
+        <div class="tab-workspace-gate" aria-live="polite">
+          <p>请从左侧选择任务，或点击「＋ 新建」</p>
+          <p class="sub">未选择任务时不展示数据</p>
+        </div>
+        <div class="workspace workspace-data">
+          <div class="workflow-bar card auto-toolbar">
+            <div class="workflow-row">
+              <div class="workflow-left">
+                <p class="train-lead">勾选要连续执行的步骤、填写参数后一键跑通：制作 → 标注 → 训练 → 测试</p>
+              </div>
+              <div class="workflow-actions">
+                <span id="autoStatusPill" class="pill muted-pill">就绪</span>
+                <button id="btnAutoStop" type="button" class="btn btn-danger btn-sm hidden">停止</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="auto-layout">
+            <div class="card auto-steps-card">
+              <div class="card-head compact">
+                <h2>流水线步骤</h2>
+              </div>
+
+              <div class="auto-step-block">
+                <label class="auto-step-check">
+                  <input id="autoStepProduce" type="checkbox" checked />
+                  <span>① 视频切帧（数据制作）</span>
+                </label>
+                <div class="auto-step-params" data-for="autoStepProduce">
+                  <label>测试视频</label>
+                  <input id="autoVideoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+                  <label>批次子目录（留空自动命名）</label>
+                  <input id="autoProduceSubdir" type="text" class="path-input" placeholder="如 video_frames/demo" spellcheck="false" />
+                  <div class="test-params-row">
+                    <div><label>帧间隔</label><input id="autoProduceInterval" type="number" min="1" value="30" /></div>
+                    <div><label>最多帧数（0=不限）</label><input id="autoProduceMaxFrames" type="number" min="0" value="0" /></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="auto-step-block">
+                <label class="auto-step-check">
+                  <input id="autoStepAnnotate" type="checkbox" checked />
+                  <span>② 批量 AI 标注</span>
+                </label>
+                <div class="auto-step-params" data-for="autoStepAnnotate">
+                  <label>批次前缀（留空=上一步子目录）</label>
+                  <input id="autoAnnotBatchPrefix" type="text" class="path-input" placeholder="留空则使用切帧输出目录" spellcheck="false" />
+                  <p class="list-hint">对输入目录下该批次内所有待标注图片执行 AI 检测并导出 YOLO</p>
+                </div>
+              </div>
+
+              <div class="auto-step-block">
+                <label class="auto-step-check">
+                  <input id="autoStepTrain" type="checkbox" checked />
+                  <span>③ 导入 YOLO 并训练</span>
+                </label>
+                <div class="auto-step-params" data-for="autoStepTrain">
+                  <div class="test-params-row">
+                    <div><label>Epochs</label><input id="autoTrainEpochs" type="number" min="1" value="5" /></div>
+                    <div><label>Batch</label><input id="autoTrainBatch" type="number" min="1" value="8" /></div>
+                  </div>
+                  <div class="test-params-row">
+                    <div><label>ImgSz</label><input id="autoTrainImgsz" type="number" min="32" step="32" value="640" /></div>
+                    <div><label>Dataset 名</label><input id="autoTrainDataset" type="text" value="example" /></div>
+                  </div>
+                  <label class="checkbox-inline mt-xs">
+                    <input id="autoWaitTrain" type="checkbox" checked /> 等待训练完成后再进入下一步
+                  </label>
+                  <p class="list-hint">使用「模型训练」页高级设置中的服务器、Key、模型路径</p>
+                </div>
+              </div>
+
+              <div class="auto-step-block">
+                <label class="auto-step-check">
+                  <input id="autoStepTest" type="checkbox" />
+                  <span>④ 模型测试（图片）</span>
+                </label>
+                <div class="auto-step-params" data-for="autoStepTest">
+                  <label>测试图片</label>
+                  <input id="autoTestImage" type="file" accept="image/*" class="file-input" />
+                  <div class="test-params-row">
+                    <div><label>conf</label><input id="autoTestConf" type="number" min="0.01" max="1" step="0.05" value="0.25" /></div>
+                    <div><label>imgsz</label><input id="autoTestImgsz" type="number" min="32" step="32" value="640" /></div>
+                  </div>
+                </div>
+              </div>
+
+              <button id="btnRunAutomation" type="button" class="btn btn-primary btn-lg btn-block mt-sm">启动自动化</button>
+              <p id="autoRunHint" class="list-hint train-job-status">按顺序执行已勾选步骤；运行中可点击「停止」</p>
+            </div>
+
+            <div class="card auto-log-card">
+              <div class="card-head compact">
+                <h2>运行日志</h2>
+                <button id="btnClearAutoLog" type="button" class="btn btn-secondary btn-sm">清空</button>
+              </div>
+              <pre id="autoLog" class="log-box log-box-tall"></pre>
+              <div id="autoPreviewWrap" class="auto-preview-wrap hidden">
+                <p class="list-hint">测试预览</p>
+                <img id="autoPreviewImage" class="test-preview-image" alt="自动化测试预览" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    </div>
+  </main>
+
+  <!-- 标注页配置弹窗 -->
+  <div id="annotConfigModal" class="modal hidden" aria-hidden="true">
+    <div class="modal-backdrop" id="annotConfigBackdrop"></div>
+    <div class="modal-dialog" role="dialog" aria-labelledby="annotConfigTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="annotConfigTitle">目录与配置</h2>
+        <button type="button" id="btnCloseAnnotConfig" class="modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body config-modal-body">
+        <div class="config-grid">
+          <section class="config-section config-section-paths">
+            <h3>输入 / 输出目录</h3>
+            <p class="list-hint">数据制作批次与待标注原图在「输入目录」；标注结果与 YOLO 导出在「输出目录」。</p>
+            <label>输入目录（绝对路径）</label>
+            <input id="inputDir" type="text" class="path-input" spellcheck="false" />
+            <label>输出目录（绝对路径）</label>
+            <input id="outputDir" type="text" class="path-input" spellcheck="false" />
+            <label>目标类别</label>
+            <input id="categories" type="text" placeholder="object, 安全帽" />
+            <label>自定义提示词</label>
+            <textarea id="customPrompt" rows="2" placeholder="可选…"></textarea>
+          </section>
+
+          <section class="config-section">
+            <h3>导出设置</h3>
+            <div class="checks">
+              <label class="chip"><input type="checkbox" id="fmtYolo" checked /><span>YOLO</span></label>
+              <label class="chip"><input type="checkbox" id="fmtAnnotated" checked /><span>标注图</span></label>
+              <label class="chip"><input type="checkbox" id="fmtJson" /><span>JSON</span></label>
+              <label class="chip"><input type="checkbox" id="fmtVoc" /><span>VOC</span></label>
+            </div>
+            <div class="grid-mini mt-sm">
+              <div><label>数据集名</label><input id="yoloName" value="example" /></div>
+              <div><label>Val 比例</label><input id="yoloVal" type="number" step="0.05" value="0.2" /></div>
+            </div>
+          </section>
+
+          <section class="config-section">
+            <h3>AI 模型</h3>
+            <label>Ollama 端点</label>
+            <input id="apiEndpoint" type="text" />
+            <label>模型</label>
+            <input id="apiModel" type="text" />
+          </section>
+
+          <section class="config-section">
+            <h3>上传图片</h3>
+            <input id="uploadFiles" type="file" multiple accept="image/*" class="file-input" />
+            <button id="btnUpload" type="button" class="btn btn-secondary btn-block">上传到输入目录</button>
+          </section>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelAnnotConfig" class="btn btn-secondary">取消</button>
+        <button type="button" id="btnSaveConfig" class="btn btn-primary">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建任务 -->
+  <div id="taskCreateModal" class="modal hidden" aria-hidden="true">
+    <div class="modal-backdrop" id="taskCreateBackdrop"></div>
+    <div class="modal-dialog modal-dialog-sm modal-dialog-scroll" role="dialog" aria-labelledby="taskCreateTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="taskCreateModalHeading">新建任务</h2>
+        <button type="button" id="btnCloseTaskCreate" class="modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="taskCreateHint" class="list-hint"></p>
+        <label for="taskCreateName">任务名称</label>
+        <input id="taskCreateName" type="text" class="path-input" spellcheck="false" />
+        <div id="taskCreateFieldProduce" class="task-create-field hidden">
+          <label for="taskCreateSourceType">数据源类型 <span class="req">*</span></label>
+          <select id="taskCreateSourceType">
+            <option value="file">单个视频文件</option>
+            <option value="folder">本地视频文件夹</option>
+            <option value="server">服务器目录</option>
+            <option value="import">导入图片（不切帧）</option>
+          </select>
+          <div id="taskCreateFileWrap" class="task-create-source-panel">
+            <label for="taskCreateVideoFile">选择视频文件 <span class="req">*</span></label>
+            <input id="taskCreateVideoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+          </div>
+          <div id="taskCreateFolderWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateVideoFolder">选择视频文件夹 <span class="req">*</span></label>
+            <input id="taskCreateVideoFolder" type="file" webkitdirectory directory multiple class="file-input" />
+            <p id="taskCreateFolderSummary" class="list-hint">选择后将自动识别其中的视频文件</p>
+          </div>
+          <div id="taskCreateServerWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateServerDir">服务器视频目录 <span class="req">*</span></label>
+            <input id="taskCreateServerDir" type="text" class="path-input" placeholder="输入目录下的路径，如 videos/camera01" spellcheck="false" />
+            <label class="checkbox-inline mt-xs">
+              <input id="taskCreateServerRecursive" type="checkbox" checked />
+              包含子文件夹
+            </label>
+            <p class="list-hint">相对「输入目录」的路径，创建后可在左侧数据源列表中预览</p>
+          </div>
+          <div id="taskCreateImportWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateImportImages">上传图片（可多选） <span class="req">*</span></label>
+            <input id="taskCreateImportImages" type="file" multiple accept="image/*" class="file-input" />
+            <p class="list-hint">或上传 Zip 压缩包（与上方二选一）</p>
+            <label for="taskCreateImportZip">Zip 文件</label>
+            <input id="taskCreateImportZip" type="file" accept=".zip,application/zip" class="file-input" />
+            <p id="taskCreateImportSummary" class="list-hint">选择文件后将随任务创建一并上传到下方批次目录</p>
+          </div>
+          <label for="taskCreateProduceSubdir">输出批次子目录 <span class="req">*</span></label>
+          <input id="taskCreateProduceSubdir" type="text" class="path-input" placeholder="如 video_frames/my_batch_20260526" spellcheck="false" />
+          <p class="list-hint">位于输入目录下，切帧/导入的图片将写入此路径</p>
+        </div>
+        <div id="taskCreateFieldAnnotate" class="task-create-field hidden">
+          <label for="taskCreateAnnotSourceType">数据源类型 <span class="req">*</span></label>
+          <select id="taskCreateAnnotSourceType">
+            <option value="directory">输入目录（已有数据）</option>
+            <option value="upload">上传图片</option>
+          </select>
+          <div id="taskCreateAnnotDirWrap" class="task-create-source-panel">
+            <p class="list-hint">数据来自全局输入目录：<code id="taskCreateInputDirHint">—</code></p>
+            <label for="taskCreateAnnotScope">数据范围</label>
+            <select id="taskCreateAnnotScope">
+              <option value="all">全部待标注图片</option>
+              <option value="batch">指定批次前缀</option>
+            </select>
+            <div id="taskCreateAnnotBatchWrap" class="task-create-source-panel hidden">
+              <label for="taskCreateAnnotPrefix">批次前缀 <span class="req">*</span></label>
+              <input id="taskCreateAnnotPrefix" type="text" class="path-input" list="taskCreateAnnotBatchList" placeholder="如 video_frames/my_batch" spellcheck="false" />
+              <datalist id="taskCreateAnnotBatchList"></datalist>
+              <div class="btn-row mt-xs">
+                <button type="button" id="btnTaskCreateRefreshBatches" class="btn btn-secondary btn-xs">刷新批次列表</button>
+              </div>
+            </div>
+          </div>
+          <div id="taskCreateAnnotUploadWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateAnnotUploadSubdir">保存到批次子目录 <span class="req">*</span></label>
+            <input id="taskCreateAnnotUploadSubdir" type="text" class="path-input" placeholder="如 uploads/my_batch_20260526" spellcheck="false" />
+            <p class="list-hint">位于输入目录下，上传的图片将写入此路径并进入待标注队列</p>
+            <label for="taskCreateAnnotUploadImages">上传图片（可多选） <span class="req">*</span></label>
+            <input id="taskCreateAnnotUploadImages" type="file" multiple accept="image/*" class="file-input" />
+            <p class="list-hint">或上传 Zip 压缩包（与上方二选一）</p>
+            <label for="taskCreateAnnotUploadZip">Zip 文件</label>
+            <input id="taskCreateAnnotUploadZip" type="file" accept=".zip,application/zip" class="file-input" />
+            <p id="taskCreateAnnotUploadSummary" class="list-hint">选择文件后将随任务创建一并上传</p>
+          </div>
+        </div>
+        <div id="taskCreateFieldTrain" class="task-create-field hidden">
+          <label for="taskCreateTrainSourceType">数据源类型 <span class="req">*</span></label>
+          <select id="taskCreateTrainSourceType">
+            <option value="export">输出目录 YOLO 导出</option>
+            <option value="upload">上传 YOLO Zip</option>
+          </select>
+          <div id="taskCreateTrainExportWrap" class="task-create-source-panel">
+            <p class="list-hint">从「输出目录」中已导出的 YOLO 数据集导入（需先在标注页完成导出）</p>
+          </div>
+          <div id="taskCreateTrainUploadWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateTrainYoloZip">YOLO 数据集 Zip <span class="req">*</span></label>
+            <input id="taskCreateTrainYoloZip" type="file" accept=".zip,application/zip" class="file-input" />
+            <p class="list-hint">标准 YOLO 目录结构的 Zip；创建任务时暂存，点击「导入 YOLO 并开始训练」时上传至远端</p>
+          </div>
+          <label for="taskCreateTrainDataset">远端 Dataset 名 <span class="req">*</span></label>
+          <input id="taskCreateTrainDataset" type="text" class="path-input" value="example" spellcheck="false" />
+          <div class="test-params-row mt-sm">
+            <div>
+              <label for="taskCreateTrainEpochs">Epochs</label>
+              <input id="taskCreateTrainEpochs" type="number" min="1" value="5" />
+            </div>
+            <div>
+              <label for="taskCreateTrainBatch">Batch</label>
+              <input id="taskCreateTrainBatch" type="number" min="1" value="8" />
+            </div>
+            <div>
+              <label for="taskCreateTrainImgsz">ImgSz</label>
+              <input id="taskCreateTrainImgsz" type="number" min="32" step="32" value="640" />
+            </div>
+          </div>
+          <label for="taskCreateTrainYoloName">本地 YOLO 导出名（可选）</label>
+          <input id="taskCreateTrainYoloName" type="text" class="path-input" placeholder="留空=与 Dataset 名相同" spellcheck="false" />
+        </div>
+        <div id="taskCreateFieldInfer" class="task-create-field hidden">
+          <label for="taskCreateInferMode">测试类型 <span class="req">*</span></label>
+          <select id="taskCreateInferMode">
+            <option value="image">图片推理</option>
+            <option value="video">视频推理</option>
+          </select>
+          <label for="taskCreateInferModel">模型路径（远端 .pt） <span class="req">*</span></label>
+          <input id="taskCreateInferModel" type="text" class="path-input" placeholder="/path/to/best.pt" spellcheck="false" />
+          <div class="test-params-row mt-sm">
+            <div>
+              <label for="taskCreateInferConf">置信度 conf</label>
+              <input id="taskCreateInferConf" type="number" min="0.01" max="1" step="0.05" value="0.25" />
+            </div>
+            <div>
+              <label for="taskCreateInferImgsz">输入尺寸 imgsz</label>
+              <input id="taskCreateInferImgsz" type="number" min="32" step="32" value="640" />
+            </div>
+          </div>
+          <div id="taskCreateInferImageWrap" class="task-create-source-panel">
+            <label for="taskCreateInferImageFile">选择测试图片 <span class="req">*</span></label>
+            <input id="taskCreateInferImageFile" type="file" accept="image/*" class="file-input" />
+          </div>
+          <div id="taskCreateInferVideoWrap" class="task-create-source-panel hidden">
+            <label for="taskCreateInferVideoFile">选择测试视频 <span class="req">*</span></label>
+            <input id="taskCreateInferVideoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+            <div class="test-params-row mt-sm">
+              <div>
+                <label for="taskCreateInferVideoInterval">帧间隔</label>
+                <input id="taskCreateInferVideoInterval" type="number" min="1" value="30" />
+              </div>
+              <div>
+                <label for="taskCreateInferVideoMaxFrames">最多帧数</label>
+                <input id="taskCreateInferVideoMaxFrames" type="number" min="1" max="120" value="20" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="taskCreateFieldAutomation" class="task-create-field hidden">
+          <p class="list-hint">勾选要执行的步骤并配置各步数据源；服务器与 Key 仍使用「模型训练 → 高级设置」中的全局配置。</p>
+          <div class="task-create-auto-block">
+            <label class="checkbox-inline">
+              <input id="taskCreateAutoStepProduce" type="checkbox" checked />
+              ① 视频切帧
+            </label>
+            <div id="taskCreateAutoProducePanel" class="task-create-source-panel">
+              <label for="taskCreateAutoVideoFile">测试视频 <span class="req">*</span></label>
+              <input id="taskCreateAutoVideoFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="file-input" />
+              <label for="taskCreateAutoProduceSubdir">批次子目录（留空自动命名）</label>
+              <input id="taskCreateAutoProduceSubdir" type="text" class="path-input" placeholder="如 video_frames/demo" spellcheck="false" />
+              <div class="test-params-row mt-sm">
+                <div><label for="taskCreateAutoProduceInterval">帧间隔</label><input id="taskCreateAutoProduceInterval" type="number" min="1" value="30" /></div>
+                <div><label for="taskCreateAutoProduceMaxFrames">最多帧数</label><input id="taskCreateAutoProduceMaxFrames" type="number" min="0" value="0" /></div>
+              </div>
+            </div>
+          </div>
+          <div class="task-create-auto-block">
+            <label class="checkbox-inline">
+              <input id="taskCreateAutoStepAnnotate" type="checkbox" checked />
+              ② 批量 AI 标注
+            </label>
+            <div id="taskCreateAutoAnnotPanel" class="task-create-source-panel">
+              <label for="taskCreateAutoAnnotPrefix">批次前缀（留空=上一步子目录）</label>
+              <input id="taskCreateAutoAnnotPrefix" type="text" class="path-input" placeholder="留空则使用切帧输出目录" spellcheck="false" />
+            </div>
+          </div>
+          <div class="task-create-auto-block">
+            <label class="checkbox-inline">
+              <input id="taskCreateAutoStepTrain" type="checkbox" checked />
+              ③ 导入 YOLO 并训练
+            </label>
+            <div id="taskCreateAutoTrainPanel" class="task-create-source-panel">
+              <div class="test-params-row">
+                <div><label for="taskCreateAutoTrainEpochs">Epochs</label><input id="taskCreateAutoTrainEpochs" type="number" min="1" value="5" /></div>
+                <div><label for="taskCreateAutoTrainBatch">Batch</label><input id="taskCreateAutoTrainBatch" type="number" min="1" value="8" /></div>
+              </div>
+              <div class="test-params-row mt-sm">
+                <div><label for="taskCreateAutoTrainImgsz">ImgSz</label><input id="taskCreateAutoTrainImgsz" type="number" min="32" step="32" value="640" /></div>
+                <div><label for="taskCreateAutoTrainDataset">Dataset 名</label><input id="taskCreateAutoTrainDataset" type="text" value="example" /></div>
+              </div>
+              <label class="checkbox-inline mt-xs">
+                <input id="taskCreateAutoWaitTrain" type="checkbox" checked />
+                等待训练完成后再进入下一步
+              </label>
+            </div>
+          </div>
+          <div class="task-create-auto-block">
+            <label class="checkbox-inline">
+              <input id="taskCreateAutoStepTest" type="checkbox" />
+              ④ 模型测试
+            </label>
+            <div id="taskCreateAutoTestPanel" class="task-create-source-panel">
+              <label for="taskCreateAutoTestImage">测试图片 <span class="req">*</span></label>
+              <input id="taskCreateAutoTestImage" type="file" accept="image/*" class="file-input" />
+              <div class="test-params-row mt-sm">
+                <div><label for="taskCreateAutoTestConf">conf</label><input id="taskCreateAutoTestConf" type="number" min="0.01" max="1" step="0.05" value="0.25" /></div>
+                <div><label for="taskCreateAutoTestImgsz">imgsz</label><input id="taskCreateAutoTestImgsz" type="number" min="32" step="32" value="640" /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelTaskCreate" class="btn btn-secondary">取消</button>
+        <button type="button" id="btnConfirmTaskCreate" class="btn btn-primary">创建</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/tooltips.js"></script>
+  <script src="/static/js/draft-file-store.js"></script>
+  <script src="/static/js/editor.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

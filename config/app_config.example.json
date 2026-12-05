@@ -1,0 +1,65 @@
+{
+  "categories": [
+    "object"
+  ],
+  "custom_prompt": "边界框紧贴目标边缘，不要包含背景",
+  "x_offset": 0,
+  "y_offset": 0,
+  "box_scale_x": 1.0,
+  "box_scale_y": 1.0,
+  "output_formats": [
+    "yolo",
+    "annotated"
+  ],
+  "yolo_val_ratio": 0.2,
+  "yolo_dataset_name": "example",
+  "image_delay_seconds": 2,
+  "produce": {
+    "subdir": "",
+    "video_mode": "interval",
+    "video_interval": 30,
+    "video_seconds": 1.0,
+    "video_max_frames": 0,
+    "video_prefix": "frame",
+    "video_source_mode": "file",
+    "video_server_dir": "",
+    "video_server_recursive": true
+  },
+  "train": {
+    "server": "http://127.0.0.1:8000",
+    "token": "",
+    "task": "detect",
+    "model": "model.pt",
+    "epochs": 5,
+    "imgsz": 640,
+    "batch": 8,
+    "device": "",
+    "lr0": 0.0001,
+    "weight_decay": 0.0005,
+    "workers": 8,
+    "project": "aidor-train",
+    "name": "exp",
+    "wl_job_model": "/path/to/model.pt",
+    "wl_job_out": "/path/to/output",
+    "infer_conf": 0.25,
+    "infer_imgsz": 640
+  },
+  "automation": {
+    "steps": [
+      "annotate",
+      "train",
+      "test"
+    ],
+    "produce_subdir": "",
+    "produce_interval": 30,
+    "produce_max_frames": 0,
+    "annotate_batch_prefix": "",
+    "train_epochs": 1,
+    "train_batch": 8,
+    "train_imgsz": 640,
+    "train_dataset_name": "example",
+    "wait_train_complete": true,
+    "test_conf": 0.25,
+    "test_imgsz": 640
+  }
+}
